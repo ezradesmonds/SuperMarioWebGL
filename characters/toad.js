@@ -3,8 +3,8 @@
 // badan dan rompi memakai frustum kerucut, yaitu objek quadric selain ellipsoid dan silinder.
 // senyum, detail topi, dan lis emas rompi dibuat dari kurva Bezier 3D berbentuk tabung.
 // warna dan bentuk disusun agar tampil seperti Toad; environment dibuat di file terpisah.
-// posisi, rotasi, dan skala bagian model diatur melalui transformasi pada SceneNode.
-// rotasi terhadap sumbu sembarang belum tersedia di sini; SceneNode hanya memakai sumbu X, Y, dan Z.
+// posisi, rotasi, skala, dan rotasi sumbu sembarang bagian model diatur melalui transformasi pada SceneNode.
+// Toad memiliki animasi unik: squash-and-stretch badan & topi jamur, rotasi sumbu sembarang pada topi dan lompatan putar ceria.
 // badan menjadi induk bagi rompi, celana, kepala, bahu, dan pinggul.
 // bagian anak mengikuti gerak induknya, seperti susunan cabang tubuh di bawah ini.
 
@@ -231,47 +231,126 @@ function createToad(gl) {
     const leftLeg  = createLeg(-1);
     const rightLeg = createLeg(1);
 
+    // Tandai bahwa Toad mengatur rotasi sumbu sembarangnya sendiri (tidak memakai goyangan default bersama).
+    root.customArbitraryAxis = true;
+
     // animasi badan diteruskan ke bagian tubuh yang terhubung melalui susunan induk-anak.
     root.animate = function(t, mode) {
         const combined = mode === "combined";
         if (combined) mode = "walk";
         root.resetAnim();
         animateBlink(root, t);
+
         if (mode === "walk") {
-            const swing = Math.sin(t * 5.5);
-            const bounce = Math.abs(Math.cos(t * 5.5));
+            // Siklus lompatan ceria + putaran sumbu sembarang unik milik Toad setiap 4.2 detik.
+            const cycle = t % 4.2;
+            const hopDur = 1.05;
+            const inHop = cycle < hopDur;
+            const hopPhase = inHop ? cycle / hopDur : 0; // 0..1
+            const hopArc = inHop ? Math.sin(hopPhase * Math.PI) : 0;
+            // Transisi halus untuk squash saat persiapan/mendarat dan stretch saat di udara.
+            const landingSquash = inHop ? Math.sin(hopPhase * Math.PI * 2) : 0;
 
-            body.animPos = [0, bounce * 0.10, 0];
-            body.animRot = [0.05, swing * 0.15, Math.sin(t * 5.5) * 0.06];
+            const stride = t * 6.5;
+            const swing = Math.sin(stride);
+            const bounce = Math.abs(Math.cos(stride));
+            const strideWeight = 1.0 - hopArc;
 
-            headPivot.animRot = [Math.sin(t * 11) * 0.05, -swing * 0.12, -Math.sin(t * 5.5) * 0.06];
+            // 1. TRANSLASI UNIK: langkah cepat memantul + lompatan ceria berkala + angkat pinggul bergantian.
+            const bodyY = bounce * 0.11 * strideWeight + hopArc * 0.42;
+            body.animPos = [0, bodyY, 0];
+            leftLeg.hip.animPos  = [0, Math.max(0, -swing) * 0.08 * strideWeight, 0];
+            rightLeg.hip.animPos = [0, Math.max(0,  swing) * 0.08 * strideWeight, 0];
+            // Topi jamur sedikit memantul tertunda (secondary motion) mengikuti gerak badan.
+            const capLagBounce = Math.abs(Math.cos(stride - 0.55));
+            capGroup.animPos = [0, capLagBounce * 0.035 * strideWeight + hopArc * 0.06, 0];
 
-            leftArm.shoulder.animRot  = [swing * 0.55, 0, 0];
-            rightArm.shoulder.animRot = [-swing * 0.55, 0, 0];
-            leftArm.elbow.animRot = [-swing * 0.16, 0, 0];
-            rightArm.elbow.animRot = [swing * 0.16, 0, 0];
+            // 2. SCALING UNIK: squash-and-stretch pada badan & efek "boing/puff" pada topi jamur.
+            const stretchY = 1.0 + hopArc * 0.11 - Math.abs(landingSquash) * 0.05 + (bounce - 0.5) * 0.07 * strideWeight;
+            const squashXZ = 1.0 / Math.sqrt(stretchY);
+            body.animScale = [squashXZ, stretchY, squashXZ];
 
-            leftLeg.hip.animRot  = [-swing * 0.70, 0, 0];
-            rightLeg.hip.animRot = [swing * 0.70, 0, 0];
+            const capPuff = Math.sin(stride - 0.4) * 0.055 * strideWeight + hopArc * 0.08;
+            capGroup.animScale = [1.0 + capPuff, 1.0 - capPuff * 0.75, 1.0 + capPuff];
+
+            // 3. ROTASI SUMBU SEMBARANG UNIK (Mat4.rotateAxis / Rodrigues):
+            // Akar Toad miring-berputar ceria pada sumbu diagonal [0.22, 1.0, 0.22] saat lompatan,
+            // dan bergoyang miring ringan pada sumbu [0.3, 0.4, 0.85] saat berlari kecil.
+            if (inHop) {
+                const smoothHop = hopPhase * hopPhase * (3 - 2 * hopPhase);
+                root.animAxis = [0.22, 1.0, 0.22];
+                root.animAxisAngle = smoothHop * Math.PI * 2;
+            } else {
+                root.animAxis = [0.3, 0.4, 0.85];
+                root.animAxisAngle = Math.sin(stride * 0.5) * 0.07;
+            }
+            // Topi jamur Toad juga berayun-miring pada sumbu sembarang [0.45, 0.85, 0.35] secara independen.
+            capGroup.animAxis = [0.45, 0.85, 0.35];
+            capGroup.animAxisAngle = Math.sin(stride - 0.35) * 0.14 * strideWeight + Math.sin(hopPhase * Math.PI * 2) * 0.22;
+
+            // 4. ROTASI SENDI UNIK: badan condong ceria, kepala menengok, tangan sorak saat lompat, sepatu fleksibel.
+            body.animRot = [
+                0.08 * strideWeight - hopArc * 0.14,
+                swing * 0.18 * strideWeight,
+                swing * 0.08 * strideWeight
+            ];
+            headPivot.animRot = [
+                Math.sin(stride * 2) * 0.06 * strideWeight - hopArc * 0.18,
+                -swing * 0.16 * strideWeight,
+                -swing * 0.08 * strideWeight
+            ];
+
+            // Saat lompat, kedua tangan terangkat ceria dan pergelangan melambai; saat jalan, berayun lincah.
+            leftArm.shoulder.animRot  = [swing * 0.65 * strideWeight - hopArc * 0.35, 0, -hopArc * 1.15];
+            rightArm.shoulder.animRot = [-swing * 0.65 * strideWeight - hopArc * 0.35, 0,  hopArc * 1.15];
+            leftArm.elbow.animRot  = [-swing * 0.22 * strideWeight - hopArc * 0.30, 0, 0];
+            rightArm.elbow.animRot = [ swing * 0.22 * strideWeight - hopArc * 0.30, 0, 0];
+            leftArm.wrist.animRot  = [0, 0, Math.sin(t * 16) * 0.28 * hopArc];
+            rightArm.wrist.animRot = [0, 0, -Math.sin(t * 16) * 0.28 * hopArc];
+
+            leftLeg.hip.animRot  = [-swing * 0.78 * strideWeight + hopArc * 0.48, 0, -hopArc * 0.15];
+            rightLeg.hip.animRot = [ swing * 0.78 * strideWeight - hopArc * 0.38, 0,  hopArc * 0.15];
+            leftLeg.shoe.animRot  = [Math.max(0, swing) * 0.25 * strideWeight + hopArc * 0.20, 0, 0];
+            rightLeg.shoe.animRot = [Math.max(0, -swing) * 0.25 * strideWeight + hopArc * 0.20, 0, 0];
         } else if (mode === "action") {
-            // toad melompat sambil mengangkat dan angkat kedua tangannya.
-            const jump = Math.max(0, Math.sin(t * 4.5));
-            body.animPos = [0, jump * 0.48, 0];
-            body.animRot = [-jump * 0.10, Math.sin(t * 2.2) * 0.20, 0];
+            // Mode Aksi: Toad melompat sorak dengan squash-and-stretch, topi jamur bergoyang sumbu sembarang, dan tangan melambai.
+            const rawSin = Math.sin(t * 4.5);
+            const jump = Math.max(0, rawSin);
+            const crouch = Math.max(0, -rawSin);
 
-            headPivot.animRot = [-0.10 * jump, Math.sin(t * 4.5) * 0.14, Math.sin(t * 9.0) * 0.08];
+            body.animPos = [0, jump * 0.50 - crouch * 0.05, 0];
+            body.animRot = [-jump * 0.12 + crouch * 0.08, Math.sin(t * 2.2) * 0.24, 0];
 
-            leftArm.shoulder.animRot  = [0, 0, -0.35 + Math.sin(t * 12) * 0.20];
-            rightArm.shoulder.animRot = [0, 0, 0.35 - Math.sin(t * 12) * 0.20];
-            leftArm.elbow.animRot = [-0.18, 0, 0];
-            rightArm.elbow.animRot = [-0.18, 0, 0];
+            // Squash saat menekuk, stretch saat melompat.
+            const sy = 1.0 + jump * 0.13 - crouch * 0.10;
+            const sxz = 1.0 / Math.sqrt(sy);
+            body.animScale = [sxz, sy, sxz];
 
-            leftLeg.hip.animRot  = [jump * 0.45, 0, -jump * 0.12];
-            rightLeg.hip.animRot = [-jump * 0.35, 0, jump * 0.12];
+            // Topi jamur membesar-mengecil elastis dan berputar pada sumbu sembarang [0.4, 1.0, 0.3].
+            const capBounce = Math.sin(t * 9.0) * 0.06;
+            capGroup.animPos = [0, jump * 0.06, 0];
+            capGroup.animScale = [1.0 + capBounce, 1.0 - capBounce * 0.7, 1.0 + capBounce];
+            capGroup.animAxis = [0.4, 1.0, 0.3];
+            capGroup.animAxisAngle = Math.sin(t * 4.5) * 0.24;
+
+            headPivot.animRot = [-0.12 * jump, Math.sin(t * 4.5) * 0.16, Math.sin(t * 9.0) * 0.08];
+
+            leftArm.shoulder.animRot  = [-0.25 * jump, 0, -0.55 - jump * 0.85 + Math.sin(t * 14) * 0.18];
+            rightArm.shoulder.animRot = [-0.25 * jump, 0,  0.55 + jump * 0.85 - Math.sin(t * 14) * 0.18];
+            leftArm.elbow.animRot = [-0.24, 0, 0];
+            rightArm.elbow.animRot = [-0.24, 0, 0];
+            leftArm.wrist.animRot  = [0, 0, Math.sin(t * 16) * 0.25];
+            rightArm.wrist.animRot = [0, 0, -Math.sin(t * 16) * 0.25];
+
+            leftLeg.hip.animRot  = [jump * 0.48, 0, -jump * 0.14];
+            rightLeg.hip.animRot = [-jump * 0.38, 0, jump * 0.14];
         } else {
-            // saat diam, Toad bernapas pelan dan sedikit menggerakkan kepala serta tangan.
+            // saat diam, Toad bernapas pelan dengan squash-and-stretch halus dan goyangan topi sumbu sembarang.
             const breath = Math.sin(t * 2.8);
             body.animPos = [0, breath * 0.025, 0];
+            body.animScale = [1.0 - breath * 0.02, 1.0 + breath * 0.03, 1.0 - breath * 0.02];
+            capGroup.animAxis = [0.35, 0.9, 0.25];
+            capGroup.animAxisAngle = Math.sin(t * 2.0) * 0.05;
             headPivot.animRot = [breath * 0.03, Math.sin(t * 1.5) * 0.10, Math.cos(t * 2.8) * 0.04];
             leftArm.shoulder.animRot  = [0, 0, -0.35 + Math.sin(t * 3.5) * 0.08];
             rightArm.shoulder.animRot = [0, 0, 0.35 - Math.sin(t * 3.5) * 0.08];

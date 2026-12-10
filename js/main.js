@@ -383,9 +383,12 @@ function applyWalkMovement(character, t, followerIndex = 0) {
     // The model faces +Z, so yaw -angle aligns it with the circle's tangent.
     character.rotation[1] = -angle;
     // Scaling is demonstrated by the eyelid blink in animateBlink().
-    // Arbitrary-axis rotation: a gentle sway about the diagonal axis (1, 0, 1).
-    character.animAxis = [1, 0, 1];
-    character.animAxisAngle = Math.sin(t * 4.5) * 0.09;
+    // Arbitrary-axis rotation: a gentle sway about the diagonal axis (1, 0, 1)
+    // for characters that do not define their own arbitrary-axis animation.
+    if (!character.customArbitraryAxis) {
+        character.animAxis = [1, 0, 1];
+        character.animAxisAngle = Math.sin(t * 4.5) * 0.09;
+    }
 }
 
 function renderTrailerScene(t) {
