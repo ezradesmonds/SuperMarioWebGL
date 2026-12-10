@@ -40,7 +40,7 @@
         } else if(t < 12) {
             const q=t-4, a=q*.65;
             const r=2.25, center=environmentNode.walkCenterZ;
-            pose(toad,t*1.55,'walk',Math.cos(a)*r,center+Math.sin(a)*r,-a);
+            pose(toad,t*1.55,'walk',Math.cos(a)*r,center+Math.sin(a)*r,-a,true);
             pose(b,t*1.45,'walk',Math.cos(a-1.12)*r,center+Math.sin(a-1.12)*r,-a+1.12);
             y.visible=false;
             camera([0,1.575,environmentNode.walkCenterZ],10.8,0.18+Math.sin(q*.2)*.16,0.19);
